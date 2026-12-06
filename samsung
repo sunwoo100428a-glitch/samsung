@@ -1,0 +1,141 @@
+
+import pandas as pd
+import matplotlib.pyplot as plt
+from pykrx import stock
+from datetime import datetime, timedelta
+
+# =================================
+# 1. 기본 설정
+# =================================
+
+TICKER = "005930"
+NAME = "삼성전자"
+
+MA60 = 60
+MA120 = 120
+
+# 60개월선 허용 오차 2%
+TOLERANCE = 0.02
+
+END_DATE = datetime.today()
+START_DATE = END_DATE - timedelta(days=365 * 15)
+
+# =================================
+# 2. 주가 데이터 가져오기
+# =================================
+
+start = START_DATE.strftime("%Y%m%d")
+end = END_DATE.strftime("%Y%m%d")
+
+print("삼성전자 월봉 분석 시작...")
+
+df = stock.get_market_ohlcv_by_date(
+    start,
+    end,
+    TICKER,
+    adjusted=True
+)
+
+if df.empty:
+    raise ValueError("주가 데이터를 가져오지 못했습니다.")
+
+# =================================
+# 3. 월봉 데이터 만들기
+# =================================
+
+monthly = df.resample("ME").agg({
+    "시가": "first",
+    "고가": "max",
+    "저가": "min",
+    "종가": "last",
+    "거래량": "sum"
+}).dropna()
+
+# 진행 중인 달은 제외
+if monthly.index[-1].to_period("M") == pd.Timestamp.today().to_period("M"):
+    monthly = monthly.iloc[:-1]
+
+# =================================
+# 4. 이동평균선 계산
+# =================================
+
+monthly["MA60"] = monthly["종가"].rolling(60).mean()
+monthly["MA120"] = monthly["종가"].rolling(120).mean()
+
+last = monthly.iloc[-1]
+
+price = last["종가"]
+low = last["저가"]
+high = last["고가"]
+
+ma60 = last["MA60"]
+ma120 = last["MA120"]
+
+# =================================
+# 5. 매매 조건 분석
+# =================================
+
+print("\n========== 삼성전자 분석 ==========")
+
+print(f"기준 월: {monthly.index[-1].strftime('%Y-%m')}")
+print(f"월봉 종가: {price:,.0f}원")
+print(f"60개월선: {ma60:,.0f}원")
+print(f"120개월선: {ma120:,.0f}원")
+
+# 120개월선 아래인지 확인
+if price < ma120:
+    print("\n[제외] 주가가 120개월선 아래입니다.")
+
+else:
+    print("\n[통과] 120개월선 조건 통과")
+
+    # 60개월선 도달 여부
+    touched = (
+        low <= ma60 * (1 + TOLERANCE)
+        and high >= ma60 * (1 - TOLERANCE)
+    )
+
+    if touched:
+        print("[매수 관심] 60개월선에 도달했습니다.")
+    else:
+        print("[대기] 아직 60개월선에 도달하지 않았습니다.")
+
+# =================================
+# 6. 이동평균선 그래프
+# =================================
+
+plt.figure(figsize=(14, 7))
+
+plt.plot(
+    monthly.index,
+    monthly["종가"],
+    label="Samsung Electronics",
+    linewidth=1.5
+)
+
+plt.plot(
+    monthly.index,
+    monthly["MA60"],
+    label="MA 60 Months",
+    linewidth=2
+)
+
+plt.plot(
+    monthly.index,
+    monthly["MA120"],
+    label="MA 120 Months",
+    linewidth=2
+)
+
+plt.title("Samsung Electronics Monthly Chart")
+plt.xlabel("Date")
+plt.ylabel("Price (KRW)")
+
+plt.legend()
+plt.grid(True)
+plt.tight_layout()
+
+plt.savefig("samsung_chart.png")
+plt.show()
+
+print("\n그래프 저장 완료: samsung_chart.png")
